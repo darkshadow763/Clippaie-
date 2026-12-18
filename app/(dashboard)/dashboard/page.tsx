@@ -1,287 +1,313 @@
-'use client';
-
-import { Button } from '@/components/ui/button';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import Link from 'next/link';
+import { and, count, desc, eq, sum } from 'drizzle-orm';
+import { db } from '@/lib/db/drizzle';
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardFooter
-} from '@/components/ui/card';
-import { customerPortalAction } from '@/lib/payments/actions';
-import { useActionState } from 'react';
-import { TeamDataWithMembers, User } from '@/lib/db/schema';
-import { removeTeamMember, inviteTeamMember } from '@/app/(login)/actions';
-import useSWR from 'swr';
-import { Suspense } from 'react';
-import { Input } from '@/components/ui/input';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Label } from '@/components/ui/label';
-import { Loader2, PlusCircle } from 'lucide-react';
+  activityLogs,
+  brands,
+  campaigns,
+  clips,
+  earnings,
+  viewSnapshots,
+  users,
+} from '@/lib/db/schema';
+import { getTeamForUser } from '@/lib/db/queries';
+import {
+  Eye,
+  Wallet,
+  Video,
+  Megaphone,
+  Building2,
+  ArrowUpRight,
+  Activity,
+  Plus,
+} from 'lucide-react';
 
-type ActionState = {
-  error?: string;
-  success?: string;
-};
-
-const fetcher = (url: string) => fetch(url).then((res) => res.json());
-
-function SubscriptionSkeleton() {
-  return (
-    <Card className="mb-8 h-[140px]">
-      <CardHeader>
-        <CardTitle>Team Subscription</CardTitle>
-      </CardHeader>
-    </Card>
-  );
+function formatNumber(value: number) {
+  return new Intl.NumberFormat('fr-FR').format(value);
 }
 
-function ManageSubscription() {
-  const { data: teamData } = useSWR<TeamDataWithMembers>('/api/team', fetcher);
-
-  return (
-    <Card className="mb-8">
-      <CardHeader>
-        <CardTitle>Team Subscription</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center">
-            <div className="mb-4 sm:mb-0">
-              <p className="font-medium">
-                Current Plan: {teamData?.planName || 'Free'}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {teamData?.subscriptionStatus === 'active'
-                  ? 'Billed monthly'
-                  : teamData?.subscriptionStatus === 'trialing'
-                  ? 'Trial period'
-                  : 'No active subscription'}
-              </p>
-            </div>
-            <form action={customerPortalAction}>
-              <Button type="submit" variant="outline">
-                Manage Subscription
-              </Button>
-            </form>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
+function formatMoney(value: number) {
+  return new Intl.NumberFormat('fr-FR', {
+    maximumFractionDigits: 0,
+  }).format(value) + ' FCFA';
 }
 
-function TeamMembersSkeleton() {
-  return (
-    <Card className="mb-8 h-[140px]">
-      <CardHeader>
-        <CardTitle>Team Members</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="animate-pulse space-y-4 mt-1">
-          <div className="flex items-center space-x-4">
-            <div className="size-8 rounded-full bg-gray-200"></div>
-            <div className="space-y-2">
-              <div className="h-4 w-32 bg-gray-200 rounded"></div>
-              <div className="h-3 w-14 bg-gray-200 rounded"></div>
-            </div>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-function TeamMembers() {
-  const { data: teamData } = useSWR<TeamDataWithMembers>('/api/team', fetcher);
-  const [removeState, removeAction, isRemovePending] = useActionState<
-    ActionState,
-    FormData
-  >(removeTeamMember, {});
-
-  const getUserDisplayName = (user: Pick<User, 'id' | 'name' | 'email'>) => {
-    return user.name || user.email || 'Unknown User';
+function formatAction(action: string) {
+  const labels: Record<string, string> = {
+    SIGN_UP: 'Inscription',
+    SIGN_IN: 'Connexion',
+    SIGN_OUT: 'Déconnexion',
+    CREATE_TEAM: 'Création d’un espace',
+    UPDATE_TEAM: 'Modification de l’espace',
+    INVITE_TEAM_MEMBER: 'Invitation d’un membre',
+    REMOVE_TEAM_MEMBER: 'Suppression d’un membre',
   };
 
-  if (!teamData?.teamMembers?.length) {
+  return labels[action] || action.replace(/[_-]+/g, ' ').toLowerCase();
+}
+
+function formatDate(date: Date) {
+  return new Intl.DateTimeFormat('fr-FR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+async function getDashboardData(teamId: number) {
+  const [
+    clipsResult,
+    brandsResult,
+    campaignsResult,
+    earningsResult,
+    latestSnapshots,
+    recentActivity,
+  ] = await Promise.all([
+    db.select({ total: count() })
+      .from(clips)
+      .where(eq(clips.teamId, teamId)),
+
+    db.select({ total: count() })
+      .from(brands)
+      .where(eq(brands.teamId, teamId)),
+
+    db.select({ total: count() })
+      .from(campaigns)
+      .where(and(eq(campaigns.teamId, teamId), eq(campaigns.status, 'active'))),
+
+    db.select({ total: sum(earnings.amount) })
+      .from(earnings)
+      .where(eq(earnings.teamId, teamId)),
+
+    db.selectDistinctOn([viewSnapshots.clipId], {
+      clipId: viewSnapshots.clipId,
+      views: viewSnapshots.views,
+    })
+      .from(viewSnapshots)
+      .where(eq(viewSnapshots.teamId, teamId))
+      .orderBy(viewSnapshots.clipId, desc(viewSnapshots.recordedAt), desc(viewSnapshots.id)),
+
+    db.select({
+      id: activityLogs.id,
+      action: activityLogs.action,
+      timestamp: activityLogs.timestamp,
+      userName: users.name,
+    })
+      .from(activityLogs)
+      .leftJoin(users, eq(activityLogs.userId, users.id))
+      .where(eq(activityLogs.teamId, teamId))
+      .orderBy(desc(activityLogs.timestamp))
+      .limit(5),
+  ]);
+
+  const totalViews = latestSnapshots.reduce(
+    (total, snapshot) => total + snapshot.views,
+    0
+  );
+
+  return {
+    totalClips: clipsResult[0]?.total ?? 0,
+    totalBrands: brandsResult[0]?.total ?? 0,
+    activeCampaigns: campaignsResult[0]?.total ?? 0,
+    totalEarnings: Number(earningsResult[0]?.total ?? 0),
+    totalViews,
+    recentActivity,
+  };
+}
+
+function StatCard({
+  title,
+  value,
+  description,
+  icon: Icon,
+}: {
+  title: string;
+  value: string;
+  description: string;
+  icon: React.ElementType;
+}) {
+  return (
+    <div className="rounded-2xl border border-white/[0.07] bg-[#151521] p-5">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-400">{title}</p>
+        <div className="rounded-xl bg-violet-500/10 p-2.5">
+          <Icon className="h-5 w-5 text-violet-400" />
+        </div>
+      </div>
+      <p className="mt-5 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+        {value}
+      </p>
+      <p className="mt-2 text-xs text-slate-500">{description}</p>
+    </div>
+  );
+}
+
+export default async function DashboardPage() {
+  const team = await getTeamForUser();
+
+  if (!team) {
     return (
-      <Card className="mb-8">
-        <CardHeader>
-          <CardTitle>Team Members</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-muted-foreground">No team members yet.</p>
-        </CardContent>
-      </Card>
+      <div className="rounded-2xl border border-white/10 bg-[#151521] p-8">
+        <h1 className="text-xl font-bold text-white">
+          Bienvenue sur ClipPaie
+        </h1>
+        <p className="mt-2 text-sm text-slate-400">
+          Aucun espace de travail n'est associé à ton compte.
+        </p>
+      </div>
     );
   }
 
-  return (
-    <Card className="mb-8">
-      <CardHeader>
-        <CardTitle>Team Members</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ul className="space-y-4">
-          {teamData.teamMembers.map((member, index) => (
-            <li key={member.id} className="flex items-center justify-between">
-              <div className="flex items-center space-x-4">
-                <Avatar>
-                  {/* 
-                    This app doesn't save profile images, but here
-                    is how you'd show them:
-
-                    <AvatarImage
-                      src={member.user.image || ''}
-                      alt={getUserDisplayName(member.user)}
-                    />
-                  */}
-                  <AvatarFallback>
-                    {getUserDisplayName(member.user)
-                      .split(' ')
-                      .map((n) => n[0])
-                      .join('')}
-                  </AvatarFallback>
-                </Avatar>
-                <div>
-                  <p className="font-medium">
-                    {getUserDisplayName(member.user)}
-                  </p>
-                  <p className="text-sm text-muted-foreground capitalize">
-                    {member.role}
-                  </p>
-                </div>
-              </div>
-              {index > 1 ? (
-                <form action={removeAction}>
-                  <input type="hidden" name="memberId" value={member.id} />
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    size="sm"
-                    disabled={isRemovePending}
-                  >
-                    {isRemovePending ? 'Removing...' : 'Remove'}
-                  </Button>
-                </form>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-        {removeState?.error && (
-          <p className="text-red-500 mt-4">{removeState.error}</p>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function InviteTeamMemberSkeleton() {
-  return (
-    <Card className="h-[260px]">
-      <CardHeader>
-        <CardTitle>Invite Team Member</CardTitle>
-      </CardHeader>
-    </Card>
-  );
-}
-
-function InviteTeamMember() {
-  const { data: user } = useSWR<User>('/api/user', fetcher);
-  const isOwner = user?.role === 'owner';
-  const [inviteState, inviteAction, isInvitePending] = useActionState<
-    ActionState,
-    FormData
-  >(inviteTeamMember, {});
+  const data = await getDashboardData(team.id);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Invite Team Member</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form action={inviteAction} className="space-y-4">
-          <div>
-            <Label htmlFor="email" className="mb-2">
-              Email
-            </Label>
-            <Input
-              id="email"
-              name="email"
-              type="email"
-              placeholder="Enter email"
-              required
-              disabled={!isOwner}
-            />
-          </div>
-          <div>
-            <Label>Role</Label>
-            <RadioGroup
-              defaultValue="member"
-              name="role"
-              className="flex space-x-4"
-              disabled={!isOwner}
-            >
-              <div className="flex items-center space-x-2 mt-2">
-                <RadioGroupItem value="member" id="member" />
-                <Label htmlFor="member">Member</Label>
-              </div>
-              <div className="flex items-center space-x-2 mt-2">
-                <RadioGroupItem value="owner" id="owner" />
-                <Label htmlFor="owner">Owner</Label>
-              </div>
-            </RadioGroup>
-          </div>
-          {inviteState?.error && (
-            <p className="text-red-500">{inviteState.error}</p>
-          )}
-          {inviteState?.success && (
-            <p className="text-green-500">{inviteState.success}</p>
-          )}
-          <Button
-            type="submit"
-            className="bg-orange-500 hover:bg-orange-600 text-white"
-            disabled={isInvitePending || !isOwner}
-          >
-            {isInvitePending ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Inviting...
-              </>
-            ) : (
-              <>
-                <PlusCircle className="mr-2 h-4 w-4" />
-                Invite Member
-              </>
-            )}
-          </Button>
-        </form>
-      </CardContent>
-      {!isOwner && (
-        <CardFooter>
-          <p className="text-sm text-muted-foreground">
-            You must be a team owner to invite new members.
+    <div className="space-y-8">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <p className="text-sm text-violet-400">Espace de travail</p>
+          <h1 className="mt-1 text-2xl font-bold text-white sm:text-3xl">
+            Vue d'ensemble
+          </h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Bienvenue dans ton espace ClipPaie.
           </p>
-        </CardFooter>
-      )}
-    </Card>
-  );
-}
+        </div>
 
-export default function SettingsPage() {
-  return (
-    <section className="flex-1 p-4 lg:p-8">
-      <h1 className="text-lg lg:text-2xl font-medium mb-6">Team Settings</h1>
-      <Suspense fallback={<SubscriptionSkeleton />}>
-        <ManageSubscription />
-      </Suspense>
-      <Suspense fallback={<TeamMembersSkeleton />}>
-        <TeamMembers />
-      </Suspense>
-      <Suspense fallback={<InviteTeamMemberSkeleton />}>
-        <InviteTeamMember />
-      </Suspense>
-    </section>
+        <Link
+          href="/dashboard/clips"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-violet-500"
+        >
+          <Plus className="h-4 w-4" />
+          Ajouter un clip
+        </Link>
+      </div>
+
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          title="Vues totales"
+          value={formatNumber(data.totalViews)}
+          description="Dernier relevé de chaque clip"
+          icon={Eye}
+        />
+        <StatCard
+          title="Revenus enregistrés"
+          value={formatMoney(data.totalEarnings)}
+          description="Total des revenus saisis"
+          icon={Wallet}
+        />
+        <StatCard
+          title="Clips enregistrés"
+          value={formatNumber(data.totalClips)}
+          description="Toutes plateformes confondues"
+          icon={Video}
+        />
+        <StatCard
+          title="Campagnes"
+          value={formatNumber(data.activeCampaigns)}
+          description="Campagnes actives"
+          icon={Megaphone}
+        />
+      </section>
+
+      <section className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div className="rounded-2xl border border-white/[0.07] bg-[#151521] p-5 xl:col-span-2">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-semibold text-white">
+                Activité récente
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Les dernières actions de ton espace
+              </p>
+            </div>
+            <Activity className="h-5 w-5 text-violet-400" />
+          </div>
+
+          {data.recentActivity.length > 0 ? (
+            <div className="mt-5 divide-y divide-white/[0.06]">
+              {data.recentActivity.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-3 py-4"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-slate-200">
+                      {formatAction(item.action)}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {item.userName || 'Utilisateur'}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs text-slate-500">
+                    {formatDate(item.timestamp)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-6 rounded-xl border border-dashed border-white/10 px-4 py-10 text-center">
+              <Activity className="mx-auto h-8 w-8 text-slate-600" />
+              <p className="mt-3 text-sm text-slate-300">
+                Aucune activité récente
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Les activités apparaîtront ici au fur et à mesure.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-white/[0.07] bg-[#151521] p-5">
+          <h2 className="font-semibold text-white">Ton espace</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Résumé de ton organisation
+          </p>
+
+          <div className="mt-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Building2 className="h-5 w-5 text-violet-400" />
+                <span className="text-sm text-slate-300">Marques</span>
+              </div>
+              <span className="font-semibold text-white">
+                {formatNumber(data.totalBrands)}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Megaphone className="h-5 w-5 text-violet-400" />
+                <span className="text-sm text-slate-300">Campagnes</span>
+              </div>
+              <span className="font-semibold text-white">
+                {formatNumber(data.activeCampaigns)}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Video className="h-5 w-5 text-violet-400" />
+                <span className="text-sm text-slate-300">Clips</span>
+              </div>
+              <span className="font-semibold text-white">
+                {formatNumber(data.totalClips)}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-6 border-t border-white/[0.07] pt-5">
+            <p className="text-xs text-slate-500">Espace de travail</p>
+            <p className="mt-1 font-semibold text-white">{team.name}</p>
+            <Link
+              href="/dashboard/general"
+              className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-violet-400 hover:text-violet-300"
+            >
+              Gérer les paramètres
+              <ArrowUpRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }

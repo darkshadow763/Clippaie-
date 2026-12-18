@@ -140,3 +140,116 @@ export enum ActivityType {
   INVITE_TEAM_MEMBER = 'INVITE_TEAM_MEMBER',
   ACCEPT_INVITATION = 'ACCEPT_INVITATION',
 }
+
+// ==========================================
+// CLIPPAIE - TABLES METIER
+// ==========================================
+
+export const brands = pgTable('brands', {
+  id: serial('id').primaryKey(),
+  teamId: integer('team_id')
+    .notNull()
+    .references(() => teams.id),
+  name: varchar('name', { length: 150 }).notNull(),
+  description: text('description'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const campaigns = pgTable('campaigns', {
+  id: serial('id').primaryKey(),
+  teamId: integer('team_id')
+    .notNull()
+    .references(() => teams.id),
+  brandId: integer('brand_id')
+    .notNull()
+    .references(() => brands.id),
+  name: varchar('name', { length: 150 }).notNull(),
+  description: text('description'),
+  status: varchar('status', { length: 30 }).notNull().default('active'),
+  startDate: timestamp('start_date'),
+  endDate: timestamp('end_date'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const clips = pgTable('clips', {
+  id: serial('id').primaryKey(),
+  teamId: integer('team_id')
+    .notNull()
+    .references(() => teams.id),
+  brandId: integer('brand_id')
+    .notNull()
+    .references(() => brands.id),
+  campaignId: integer('campaign_id')
+    .references(() => campaigns.id),
+  title: varchar('title', { length: 200 }).notNull(),
+  platform: varchar('platform', { length: 30 }).notNull(),
+  videoUrl: text('video_url'),
+  publishedAt: timestamp('published_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+});
+
+export const viewSnapshots = pgTable('view_snapshots', {
+  id: serial('id').primaryKey(),
+  teamId: integer('team_id')
+    .notNull()
+    .references(() => teams.id),
+  clipId: integer('clip_id')
+    .notNull()
+    .references(() => clips.id),
+  views: integer('views').notNull().default(0),
+  recordedAt: timestamp('recorded_at').notNull().defaultNow(),
+});
+
+export const earnings = pgTable('earnings', {
+  id: serial('id').primaryKey(),
+  teamId: integer('team_id')
+    .notNull()
+    .references(() => teams.id),
+  brandId: integer('brand_id')
+    .references(() => brands.id),
+  clipId: integer('clip_id')
+    .references(() => clips.id),
+  platform: varchar('platform', { length: 30 }).notNull(),
+  amount: integer('amount').notNull(),
+  currency: varchar('currency', { length: 3 }).notNull().default('XOF'),
+  periodStart: timestamp('period_start').notNull(),
+  periodEnd: timestamp('period_end').notNull(),
+  note: text('note'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+export const invoices = pgTable('invoices', {
+  id: serial('id').primaryKey(),
+  teamId: integer('team_id')
+    .notNull()
+    .references(() => teams.id),
+  brandId: integer('brand_id')
+    .references(() => brands.id),
+  invoiceNumber: varchar('invoice_number', { length: 50 }).notNull(),
+  totalViews: integer('total_views').notNull().default(0),
+  totalAmount: integer('total_amount').notNull().default(0),
+  currency: varchar('currency', { length: 3 }).notNull().default('XOF'),
+  status: varchar('status', { length: 30 }).notNull().default('draft'),
+  periodStart: timestamp('period_start').notNull(),
+  periodEnd: timestamp('period_end').notNull(),
+  issuedAt: timestamp('issued_at'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+
+// Types des tables ClipPaie
+
+export type Brand = typeof brands.$inferSelect;
+export type NewBrand = typeof brands.$inferInsert;
+export type Campaign = typeof campaigns.$inferSelect;
+export type NewCampaign = typeof campaigns.$inferInsert;
+export type Clip = typeof clips.$inferSelect;
+export type NewClip = typeof clips.$inferInsert;
+export type ViewSnapshot = typeof viewSnapshots.$inferSelect;
+export type NewViewSnapshot = typeof viewSnapshots.$inferInsert;
+export type Earning = typeof earnings.$inferSelect;
+export type NewEarning = typeof earnings.$inferInsert;
+export type Invoice = typeof invoices.$inferSelect;
+export type NewInvoice = typeof invoices.$inferInsert;
